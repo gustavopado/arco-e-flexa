@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Arco e Flecha — Computação Gráfica</title>
+  <script src="https://cdn.jsdelivr.net/npm/p5@1.6.0/lib/p5.min.js"></script>
+  <style>
+    html,body{height:100%;margin:0;font-family:Inter, Arial, sans-serif;background:#081229;color:#fff}
+    #info{position:fixed;left:12px;top:12px;z-index:10}
+    .badge{background:rgba(255,255,255,0.06);padding:8px 12px;border-radius:8px;margin-bottom:8px}
+    button{background:#1f7a8c;border:0;padding:8px 12px;border-radius:8px;color:#fff;cursor:pointer}
+    a {color:#8fe3ff}
+    /* small responsive */
+    @media (max-width:600px){#info{left:8px;top:8px}}
+  </style>
+</head>
+<body>
+  <div id="info">
+    <div class="badge"><strong>Arco e Flecha</strong> — Computação Gráfica</div>
+    <div class="badge">Como jogar: clique e segure para carregar força, arraste o mouse para mirar, solte para atirar. Vento muda a cada 4s.</div>
+    <div style="display:flex;gap:8px"><button id="btn-play">Abrir jogo</button><button id="btn-reset">Reiniciar pontuação</button></div>
+  </div>
+
+  <script>
+// --- Sketch p5.js embutido ---
+let game;
+let canvas;
+
+function setup() {
+  // cria o canvas atrás da UI
+  canvas = createCanvas(windowWidth, windowHeight);
+  canvas.position(0,0);
+  canvas.style('z-index','0');
+  game = new Game();
+  frameRate(60);
+  // controles do DOM
+  document.getElementById('btn-play').onclick = ()=> game.showStart = false;
+  document.getElementById('btn-reset').onclick = ()=> game.resetScore();
+}
+
+function windowResized(){
+  resizeCanvas(windowWidth, windowHeight);
+}
+
+function draw(){
+  background(9,18,41);
+  game.update();
+  game.render();
+}
+
+function mousePressed(){
+  game.onMousePressed();
+}
+function mouseReleased(){
+  game.onMouseReleased();
+}
+
+// --------- Game classes ---------
+class Game{
+  constructor(){
+    this.showStart = true; // capa / tela inicial
+    this.wind = 0; // vento horizontal em px/s^2 (aplica aceleração)
+    this.lastWindChange = 0;
+    this.windInterval = 4000; // ms
+    this.archer = new Archer(120, height - 160);
+    this.target = new Target(width - 200, height - 180, 60);
+    this.arrows = [];
+    this.score = 0;
+    this.shots = 0;
+    this.powering = false;
+    this.power = 0; // 0..1
+    this.maxPowerSeconds = 1.6;
+    this.gravity = 0.45; // gravity acceleration
+    this.windStrengthRange = 0.22; // influences wind acceleration
+    this.windTextTimer = 0;
+    this.updateWind(true);
+  }
+  resetScore(){this.score = 0; this.shots = 0}
+  update(){
+    if(millis() - this.lastWindChange > this.windInterval) this.updateWind();
+    // update arrows
+    for(let i=this.arrows.length-1;i>=0;i--){
+      let a = this.arrows[i];
+      a.applyForce(createVector(this.wind, 0));
+      a.applyGravity(this.gravity);
+      a.update();
+      if(a.offscreen()) this.arrows.splice(i,1);
+      else{
+        // check collision with target
+        if(!a.scored){
+          let d = dist(a.pos.x,a.pos.y,this.target.x,this.target.y);
+          if(d < this.target.radius+6){
+            a.scored = true;
+            this.shots++;
+            let points = this.target.scoreForDistance(d);
+            this.score += points;
+            // small pop effect
+            a.hit = true;
+            // reposition arrow stuck in target
+            a.v.mult(0);
+          }
+        }
+      }
+    }
+    // update archer (power meter)
+    if(this.powering){
+      this.power = min(1, this.power + (deltaTime/1000)/this.maxPowerSeconds);
+    } else {
+      this.power = max(0, this.power - 0.008);
+    }
+  }
+  render(){
+    if(this.showStart){
+      this.renderCover();
+      return;
+    }
+
+    // ground
+    noStroke();
+    fill(22,34,58);
+    rect(0,height-120,width,120);
+
+    // wind indicator
+    push();
+    translate(24,90);
+    fill(255,255,255,180);
+    textSize(14);
+    textAlign(LEFT, CENTER);
+    text('Vento: ' + (this.wind>0?'+':'') + nf(this.wind,0,2), 0, -6);
+    // arrow for wind
+    translate(90,0);
+    rotate(this.wind*2);
+    stroke(255,255,255,200); strokeWeight(2);
+    line(-20,0,20,0);
+    line(18,0,12,-6); line(18,0,12,6);
+    pop();
+
+    // score display
+    fill(255);
+    textSize(18); textAlign(LEFT, TOP);
+    text('Pontos: ' + this.score, 20, 18);
+    text('Acertos: ' + this.shots, 20, 42);
+
+    // render target and archer
+    this.target.render();
+    this.archer.render(this.power);
+
+    // render arrows
+    for(let a of this.arrows) a.render();
+
+    // power meter
+    push();
+    translate(this.archer.x+40, this.archer.y-80);
+    stroke(255,255,255,100); strokeWeight(2); noFill(); rect(0,0,8,100,6);
+    noStroke(); fill(120,220,150); let h = this.power*100; rect(0+1,100-h+1,8-2,h-2,4);
+    pop();
+
+    // instruction
+    noStroke(); fill(255,200); textSize(13); textAlign(RIGHT, BOTTOM);
+    text('Clique e segure para carregar. Arraste para mirar. Solte para atirar.', width-18, height-18);
+  }
+  renderCover(){
+    // Capa do jogo
+    push();
+    translate(width/2, height/2);
+    // background gradient
+    for(let i=0;i<height;i++){
+      let t = map(i,0,height,0,1);
+      stroke(lerpColor(color(4,9,23), color(12,45,80), t));
+      line(-width/2, -height/2+i, width/2, -height/2+i);
+    }
+    noStroke();
+    // title card
+    fill(255,255,255,12); rectMode(CENTER); rect(0, -40, min(width*0.9,860), min(height*0.5,420), 18);
+    fill(255); textAlign(CENTER, CENTER);
+    textSize(46); textStyle(BOLD); text('ARCO & FLECHA', 0, -80);
+    textSize(18); textStyle(NORMAL); text('Projeto — Computação Gráfica', 0, -40);
+
+    // art: simple archer silhouette + target
+    push();
+    translate(-160,40);
+    // archer
+    fill(255,200); ellipse(-20, -10, 36,36); rect(-34,0,28,6,6);
+    stroke(255,200); strokeWeight(3);
+    line(-8,-18,40,0); // bow line
+    line(-24,-2,-32,10); // stand
+    noStroke();
+    pop();
+
+    // target circle decoration
+    push();
+    translate(180,40);
+    for(let r=60;r>0;r-=15){
+      fill(255*(r%30==0?1:0), 60, 60, 200);
+      ellipse(0,0,r,r);
+    }
+    pop();
+
+    // play button
+    fill(31,122,140); rect(0,120,160,46,10);
+    fill(255); textSize(20); text('JOGAR', 0,120);
+    pop();
+
+    // clickable region
+    // Inform user how to start
+    fill(255,200); textAlign(CENTER); textSize(12);
+    text('Clique em "Abrir jogo" no canto superior esquerdo ou em JOGAR para começar', width/2, height/2 + 160);
+  }
+
+  updateWind(force=false){
+    this.lastWindChange = millis();
+    // wind is small acceleration value left/right
+    let sign = random() < 0.5 ? -1 : 1;
+    // base wind between -0.26 and 0.26
+    this.wind = random(-this.windStrengthRange, this.windStrengthRange);
+    // change interval slight randomness
+    this.windInterval = random(3500,6000);
+  }
+
+  onMousePressed(){
+    if(this.showStart){
+      // if clicked on play area, hide
+      this.showStart = false; return;
+    }
+    this.powering = true;
+  }
+  onMouseReleased(){
+    if(this.showStart) return;
+    if(this.powering){
+      // create arrow from archer
+      let aim = createVector(mouseX - this.archer.x, mouseY - this.archer.y - 12);
+      let ang = aim.heading();
+      let strength = 6 + this.power*18; // velocity magnitude
+      let vx = cos(ang)*strength;
+      let vy = sin(ang)*strength;
+      let a = new Arrow(createVector(this.archer.x+18, this.archer.y-12), createVector(vx,vy));
+      this.arrows.push(a);
+      this.powering = false;
+      this.power = 0;
+    }
+  }
+}
+
+class Archer{
+  constructor(x,y){this.x=x;this.y=y}
+  render(power){
+    push(); translate(this.x,this.y);
+    // body
+    fill(220); noStroke(); ellipse(-8,-22,28,28); rect(-22,-6,36,18,6);
+    // bow
+    stroke(240); strokeWeight(3);
+    noFill(); arc(8,-10,80,90,PI/4,PI*3/4);
+    // string
+    strokeWeight(2); line(8,-55,8,30);
+
+    // draw aiming line from string to mouse
+    push();
+    stroke(255,200); strokeWeight(1.6);
+    line(8,-25, mouseX - this.x, mouseY - this.y);
+    pop();
+
+    pop();
+  }
+}
+
+class Target{
+  constructor(x,y,r){this.x=x;this.y=y;this.radius=r}
+  render(){
+    push(); translate(this.x,this.y);
+    noStroke();
+    // rings
+    for(let r = this.radius; r>0; r-=12){
+      let k = int(r/12)%2;
+      if(k==0) fill(200,30,30); else fill(255,255,255);
+      ellipse(0,0,r*2,r*2);
+    }
+    // center
+    fill(255,215,0);
+    ellipse(0,0,18,18);
+    pop();
+  }
+  scoreForDistance(d){
+    let ring = Math.floor(d/12);
+    // closer => more points
+    let points = max(0, 10 - ring);
+    return points;
+  }
+}
+
+class Arrow{
+  constructor(pos,v){
+    this.pos = pos.copy();
+    this.v = v.copy();
+    this.acc = createVector(0,0);
+    this.scored = false;
+    this.hit = false;
+    this.angle = this.v.heading();
+  }
+  applyForce(f){ this.acc.add(f); }
+  applyGravity(g){ this.acc.y += g; }
+  update(){
+    this.v.add(this.acc);
+    this.pos.add(this.v);
+    this.angle = this.v.heading();
+    this.acc.mult(0);
+  }
+  render(){
+    push(); translate(this.pos.x,this.pos.y); rotate(this.angle);
+    stroke(220); strokeWeight(3);
+    line(-16,0,16,0);
+    // fletching
+    noStroke(); fill(200,40,40);
+    triangle(-14,-4,-14,4,-6,0);
+    pop();
+  }
+  offscreen(){
+    return (this.pos.y > height+200 || this.pos.x > width+200 || this.pos.x < -200);
+  }
+}
+
+// helper to ensure nf & max available
+function max(a,b){return a>b?a:b}
+
+// End of script
+  </script>
+</body>
+</html>
